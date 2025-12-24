@@ -48,7 +48,7 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
 # Set up environment variables
-cp .env.example .env
+cp env.example .env
 # Edit .env and add your API keys
 ```
 
@@ -184,7 +184,7 @@ This project is licensed under the MIT License - see [LICENSE](LICENSE) file.
 
 ## 📧 Contact
 
-Your Name - your.email@example.com
+Morteza Mogharrab - [GitHub](https://github.com/morteza-mogharrab)
 
 Project Link: [https://github.com/morteza-mogharrab/llm-document-intelligence](https://github.com/morteza-mogharrab/llm-document-intelligence)
 
