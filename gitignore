@@ -1,0 +1,54 @@
+# Environment variables
+.env
+.env.local
+*.env
+
+# API Keys & Secrets
+*.key
+secrets/
+config.ini
+
+# Data files (keep sample, ignore real data)
+data/*.csv
+!data/sample_jobs.csv
+
+# Output files
+outputs/*.csv
+outputs/*.xlsx
+outputs/*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Logs
+*.log
+
+# OS
+Thumbs.db
+
+# Test files
+.pytest_cache/
+.coverage
+htmlcov/

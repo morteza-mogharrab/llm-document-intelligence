@@ -1,0 +1,329 @@
+## Overview
+
+The LLM Document Intelligence Pipeline is designed as a modular, multi-backend document processing system that leverages state-of-the-art Language Models for automated data extraction and classification.
+
+## High-Level Architecture┌─────────────────────────────────────────────────────────────┐
+│                     User Interface                          │
+│              (Command Line / Script Execution)              │
+└────────────────────────┬────────────────────────────────────┘
+│
+▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Data Input Layer                          │
+│  • CSV/Excel File Loader (Pandas)                          │
+│  • Schema Validation                                        │
+│  • Data Preprocessing                                       │
+└────────────────────────┬────────────────────────────────────┘
+│
+▼
+┌─────────────────────────────────────────────────────────────┐
+│              Concurrent Processing Engine                   │
+│  • ThreadPoolExecutor (Configurable Workers)               │
+│  • ProcessPoolExecutor (For CPU-bound Ollama)              │
+│  • Job Queue Management                                     │
+└────────────────────────┬────────────────────────────────────┘
+│
+▼
+┌─────────────────────────────────────────────────────────────┐
+│                Rate Limiting Layer                          │
+│  • Token Bucket Algorithm                                   │
+│  • Thread-safe Request Throttling                          │
+│  • API Quota Management                                     │
+└────────────────────────┬────────────────────────────────────┘
+│
+┌──────────────┼──────────────┐
+│              │              │
+▼              ▼              ▼
+┌─────────┐    ┌─────────┐    ┌─────────┐
+│ OpenAI  │    │Anthropic│    │ Ollama  │
+│ Backend │    │ Backend │    │ Backend │
+│ (Cloud) │    │ (Cloud) │    │ (Local) │
+└────┬────┘    └────┬────┘    └────┬────┘
+│              │              │
+└──────────────┼──────────────┘
+│
+▼
+┌─────────────────────────────────────────────────────────────┐
+│              Response Processing Layer                      │
+│  • Text Extraction                                          │
+│  • Schema Validation & Parsing                              │
+│  • Error Handling & Retry Logic                             │
+└────────────────────────┬────────────────────────────────────┘
+│
+▼
+┌─────────────────────────────────────────────────────────────┐
+│                Output Generation Layer                      │
+│  • Result Aggregation                                       │
+│  • DataFrame Mapping                                        │
+│  • CSV/Excel Export                                         │
+└─────────────────────────────────────────────────────────────┘
+
+## Component Details
+
+### 1. Data Input Layer
+
+**Purpose**: Load, validate, and preprocess input data.
+
+**Components**:
+- **Pandas DataFrame Loader**: Reads CSV/Excel files
+- **Schema Validator**: Ensures required columns exist
+- **Data Cleaner**: Removes invalid/empty rows
+
+**Key Files**:
+- All `*_analyzer_*.py` files (main() function)
+
+---
+
+### 2. Concurrent Processing Engine
+
+**Purpose**: Maximize throughput through parallel processing.
+
+**Design Decisions**:
+- **ThreadPoolExecutor**: Used for I/O-bound API calls (OpenAI, Anthropic)
+  - Configurable workers (default: 10 for cloud, 2 for local)
+  - Non-blocking concurrent requests
+  
+- **ProcessPoolExecutor**: Optional for CPU-bound local inference (Ollama)
+  - Avoids GIL limitations
+  - Each process has independent Python interpreter
+
+**Configuration**:
+```pythonCloud APIs (I/O-bound)
+max_workers = int(os.getenv("MAX_WORKERS", 10))Local LLMs (CPU/GPU-bound)
+max_workers = int(os.getenv("OLLAMA_MAX_WORKERS", 2))
+
+---
+
+### 3. Rate Limiting Layer
+
+**Purpose**: Prevent API throttling and quota exhaustion.
+
+**Implementation**: Token Bucket Algorithm
+
+**Features**:
+- Thread-safe using `threading.Lock`
+- Dual limits: Requests/minute AND Tokens/minute
+- Automatic sleep/retry with exponential backoff
+- 85% utilization safety margin
+
+**Algorithm**:
+```pythonsafe_rate = min(
+max_requests_per_minute,
+(max_tokens_per_minute / tokens_per_request) * 0.85
+)
+
+**Key File**: `src/utils/rate_limiter.py`
+
+---
+
+### 4. LLM Backend Layer
+
+**Purpose**: Abstract multiple LLM providers behind unified interface.
+
+#### OpenAI Backend
+- **Model**: GPT-4o-mini
+- **Use Case**: Fast, cost-effective structured extraction
+- **Throughput**: 450 requests/min
+- **Cost**: ~$0.50 per 1K records
+
+#### Anthropic Backend
+- **Model**: Claude Sonnet 4
+- **Use Case**: Deep research with web search capability
+- **Throughput**: 45 requests/min (due to tool use)
+- **Cost**: ~$3.00 per 1K records
+- **Special Feature**: Multi-turn agentic loop for web search
+
+#### Ollama Backend
+- **Model**: Qwen 2.5-32B (quantized)
+- **Use Case**: Zero-cost local inference, data privacy
+- **Throughput**: 60 requests/min (hardware-dependent)
+- **Cost**: $0 (local compute only)
+
+---
+
+### 5. Response Processing Layer
+
+**Purpose**: Parse, validate, and normalize LLM outputs.
+
+**Components**:
+- **Text Extractor**: Handles different response formats (OpenAI vs Anthropic)
+- **Schema Parser**: Pipe-separated value extraction with fuzzy matching
+- **Validator**: Ensures output conforms to expected schema
+- **Error Handler**: Retry logic with exponential backoff
+
+**Parsing Strategy**:
+1. Clean markdown formatting
+2. Find line with most pipe separators
+3. Split and validate each field
+4. Apply fuzzy matching for enums
+5. Clamp numerical values to valid ranges
+
+**Key File**: `src/utils/parsers.py`
+
+---
+
+### 6. Output Generation Layer
+
+**Purpose**: Aggregate results and export to CSV/Excel.
+
+**Process**:
+1. Collect all concurrent task results
+2. Map results to DataFrame indices
+3. Handle missing/error results gracefully
+4. Generate summary statistics
+5. Export to `outputs/` directory
+
+---
+
+## Design Patterns
+
+### 1. Strategy Pattern
+Different LLM backends implement same interface:
+```pythonclass DocumentAnalyzer:
+def analyze_document(self, row_data):
+# Implementation varies by backend
+pass
+
+### 2. Factory Pattern (Implicit)
+Backend selection via environment variables:
+```bashChoose backend by running different scripts
+python src/document_analyzer_openai.py
+python src/document_analyzer_ollama.py
+
+### 3. Template Method Pattern
+Common workflow across all analyzers:
+1. Load data
+2. Initialize backend
+3. Process concurrently
+4. Parse results
+5. Export output
+
+### 4. Singleton Pattern
+Rate limiter ensures single instance per process:
+```pythonrate_limiter = ThreadSafeRateLimiter(max_per_minute=450)
+
+---
+
+## Data Flow
+
+### Example: Processing 100 Job Postings with OpenAI
+Load CSV → Pandas DataFrame (100 rows)
+Validate schema → 100 valid rows
+Create 100 tasks → ThreadPoolExecutor queue
+Spawn 10 worker threads
+Each thread:
+a. Pull task from queue
+b. Wait for rate limiter approval
+c. Call OpenAI API
+d. Parse response
+e. Return result
+Aggregate 100 results
+Map to DataFrame
+Export to CSV
+
+
+**Timeline**: ~13 seconds (450/min rate = 7.5/sec, 100 jobs ÷ 7.5 ≈ 13s)
+
+---
+
+## Error Handling Strategy
+
+### Levels of Error Handling
+
+1. **Network Errors**: Automatic retry with exponential backoff (3 attempts)
+2. **Rate Limit Errors**: Handled by rate limiter (automatic sleep)
+3. **Parse Errors**: Log warning, return error sentinel value
+4. **API Errors**: Catch all, log, return error result
+5. **Data Errors**: Skip invalid rows, continue processing
+
+### Error Result Format
+```python{
+'recommendation': 'API_ERROR',
+'score': 'API_ERROR',
+# ... all fields marked as error
+'error': 'API_ERROR: Rate limit exceeded'
+}
+
+---
+
+## Security Considerations
+
+1. **API Keys**: Stored in `.env`, never committed
+2. **Input Validation**: Sanitize user inputs
+3. **Rate Limiting**: Prevents abuse/quota exhaustion
+4. **Error Messages**: Don't expose internal details to users
+
+---
+
+## Performance Optimization
+
+### Bottlenecks Identified
+
+1. **API Rate Limits**: Mitigated by rate limiter + concurrency
+2. **Network Latency**: Mitigated by ThreadPoolExecutor
+3. **Parsing Overhead**: Minimal (~1ms per record)
+4. **Memory**: Pandas loads full dataset (acceptable for <100K rows)
+
+### Optimization Techniques
+
+1. **Connection Pooling**: OpenAI SDK handles internally
+2. **Token Estimation**: Pre-calculate to avoid over-estimation
+3. **Lazy Loading**: Only load required columns
+4. **Batch Processing**: Process in chunks for very large datasets (future enhancement)
+
+---
+
+## Extensibility
+
+### Adding New Backends
+
+1. Create `src/document_analyzer_<backend>.py`
+2. Implement `DocumentAnalyzer` class with `analyze_document()` method
+3. Add configuration to `.env.example`
+4. Update `src/__init__.py` imports
+
+### Adding New Output Formats
+
+Modify output generation layer:
+```pythonIn main() function
+df.to_excel("outputs/results.xlsx", index=False)
+df.to_json("outputs/results.json", orient='records')
+
+### Adding New Features
+
+- **Streaming**: Replace ThreadPoolExecutor with async/await
+- **Caching**: Add Redis layer to cache results
+- **Monitoring**: Integrate Prometheus metrics
+- **UI**: Add Streamlit/Gradio frontend
+
+---
+
+## Technology Choices Rationale
+
+| Choice | Rationale |
+|--------|-----------|
+| **Pandas** | Industry standard for tabular data |
+| **ThreadPoolExecutor** | Simple, effective for I/O-bound tasks |
+| **python-dotenv** | Secure environment variable management |
+| **tiktoken** | Accurate OpenAI token counting |
+| **Regex Parsing** | Fast, deterministic for structured outputs |
+| **CSV Output** | Universal compatibility, human-readable |
+
+---
+
+## Future Enhancements
+
+1. **Async/Await**: Replace threads with asyncio for higher concurrency
+2. **Database Backend**: Replace CSV with PostgreSQL/MongoDB
+3. **Streaming Mode**: Process files larger than RAM
+4. **Web UI**: Streamlit dashboard for monitoring
+5. **Docker**: Containerize for easy deployment
+6. **CI/CD**: GitHub Actions for automated testing
+7. **Metrics**: Prometheus + Grafana monitoring
+8. **A/B Testing**: Compare backend performance automatically
+
+---
+
+## Conclusion
+
+This architecture balances simplicity, performance, and extensibility. The modular design allows easy backend switching, while the concurrent processing engine maximizes throughput within API constraints.
